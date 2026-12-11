@@ -1054,6 +1054,13 @@ jobs:
       - name: Add Configuration Settings
         run: |
           cd kernel_workspace/kernel_platform/common
+          # 对齐设备 KMI：打印并强制 KMI_GENERATION（设备实测 android13-8）
+          for cfg in ./build.config.common ../msm-kernel/build.config.common; do
+            [ -f "$cfg" ] || continue
+            echo ">> KRIMI 原值 $cfg: $(grep -m1 '^KMI_GENERATION' "$cfg" || echo none)"
+            sed -i 's/^KMI_GENERATION=.*/KMI_GENERATION=7/' "$cfg"
+            echo ">> KMI 现值 $cfg: $(grep -m1 '^KMI_GENERATION' "$cfg" || echo none)"
+          done
           CONFIG_FILE=./arch/arm64/configs/gki_defconfig
           MAKEFILE=./kernel/Makefile
           source "$GITHUB_WORKSPACE/kernel_workspace/Action-Build/scripts/defconfig_utils.sh"
