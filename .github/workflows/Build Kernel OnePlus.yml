@@ -703,32 +703,31 @@ jobs:
           [[ -n "$KSU_CUSTOM_TAG" ]] && echo "自定义版本标识: $KSU_CUSTOM_TAG" || echo "自定义版本标识: 未启用"
           [[ -n "$MANUAL_HASH" ]] && echo "手动指定 hash: $MANUAL_HASH" || echo "手动指定 hash: 未启用"
 
-          # 上游 setup.sh 从自建 Git 源 clone，慢/断会导致整步 exit 1：加重试与低速超时
-          git config --global http.lowSpeedLimit 1000
-          git config --global http.lowSpeedTime 60
-          KSU_SETUP_OK=0
-          for try in 1 2 3; do
-            echo "::group::SukiSU setup attempt $try"
-            if curl -fLSs --max-time 150 --retry 2 "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/${KSU_MANAGER_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BUILTIN_BRANCH"; then
-              KSU_SETUP_OK=1
-              echo "::endgroup::"
-              break
-            fi
-            echo "::endgroup::"
-            echo ">> setup 第 $try 次失败，清理后重试"
-            rm -rf KernelSU drivers/kernelsu common/drivers/kernelsu 2>/dev/null || true
-            git config --global http.lowSpeedTime 120
-            sleep 15
-          done
-          if [ "$KSU_SETUP_OK" != "1" ]; then
-            echo ">> SukiSU setup 连续三次失败，终止"
+          # 上游 setup.sh 依赖自建 Git 源（git.zako.shirkneko.top:20004），GitHub runner
+          # 常连不上导致整步 exit 1。改为使用随仓库分发的内置源码，全程离线。
+          GKI="$PWD"
+          VENDOR="$GITHUB_WORKSPACE/ksu-vendor/sukisu-builtin.tar.gz"
+          [ -f "$VENDOR" ] || VENDOR="$GITHUB_WORKSPACE/kernel_workspace/Action-Build/ksu-vendor/sukisu-builtin.tar.gz"
+          if [ ! -f "$VENDOR" ]; then
+            echo ">> 缺少内置源码包 ksu-vendor/sukisu-builtin.tar.gz"
             exit 1
           fi
+          rm -rf "$GKI/KernelSU"
+          mkdir -p "$GKI/KernelSU"
+          tar xzf "$VENDOR" -C "$GKI/KernelSU"
+          cd "$GKI/KernelSU"
+          git checkout -q "$KSU_BUILTIN_BRANCH" 2>/dev/null || echo ">> 使用内置分支"
+          echo ">> 内置 SukiSU: $(git rev-parse --short HEAD 2>/dev/null || echo n/a)"
+          cd "$GKI"
           if [ -d common/drivers ]; then
             DRV=common/drivers
           else
             DRV=drivers
           fi
+          # 等价于 setup.sh 的收尾：符号链接 + Makefile/Kconfig 注册
+          ln -sfn "$(realpath --relative-to="$GKI/$DRV" "$GKI/KernelSU/kernel")" "$GKI/$DRV/kernelsu"
+          grep -q "kernelsu" "$GKI/$DRV/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$GKI/$DRV/Makefile"
+          grep -q 'source "drivers/kernelsu/Kconfig"' "$GKI/$DRV/Kconfig" || sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$GKI/$DRV/Kconfig"
           KSU_DIR=$(dirname "$(realpath "$DRV/kernelsu")")
           echo "KSU_DIR=$KSU_DIR" >> "$GITHUB_ENV"
           cd "$KSU_DIR"
